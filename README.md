@@ -1,113 +1,148 @@
-<div align="center">
+# R&D Tax Credit Study Platform
 
-# AI Tax System
-
-### AI tax return processing for CPA firms. OCR, Claude extraction, confidence-gated review, ProConnect and DrakeTax export.
-
-![License](https://img.shields.io/badge/license-MIT-3b82f6)
-![Built by Hyperion AI](https://img.shields.io/badge/built_by-Hyperion_AI-0f172a)
-![Stack](https://img.shields.io/badge/stack-Next.js_·_FastAPI_·_Claude-64748b)
-![GitHub Repo stars](https://img.shields.io/github/stars/Hyperion-AI-Agency/ai-tax-system?style=flat&color=fbbf24)
-![Last Commit](https://img.shields.io/github/last-commit/Hyperion-AI-Agency/ai-tax-system?color=3b82f6)
+End-to-end platform for **R&D tax credit studies**: secure multi-tenant access, client and study management, PDF intake, extraction workflow hooks, **Qualified Research Expense (QRE)** calculation, **ReportLab** PDF deliverables, and a **React** operator UI.
 
 ---
 
-<img src="docs/architecture.svg" width="100%" alt="Architecture" />
+## Owner
 
-[Design Doc](DESIGN_DOC.pdf) · [Architecture](docs/architecture.md) · [Quickstart](#quick-start) · [Book a call](https://cal.com/vitalijus-alsauskas/project-request?overlayCalendar=true)
+**Muhammad Muazzain**  
+Email: [muhammadmuazzain07@gmail.com](mailto:muhammadmuazzain07@gmail.com)
 
-</div>
+---
 
-> [!NOTE]
-> This is a reference architecture shared as a starting point, not a production service. Fork it, adapt the stack to your firm, ship faster.
+## What the system does
 
-## What this is
+### Organizations and access
 
-A full-stack AI tax system that extracts structured fields from uploaded 1099s, 1040s, K-1s, and Schedule C returns and hands them off to Intuit ProConnect or DrakeTax with per-field confidence scores.
+- **Organizations** with slug-based identity; users belong to an org and receive **JWT** access tokens.
+- **Registration and login** with **bcrypt** password hashing; tokens are used for all non-auth API calls.
+- **Role-based access** (for example, the **review queue** is exposed to users with the **REVIEWER** role).
 
-Most AI tax workflows ship as impressive demos and fall apart on the first scanned 1099 or handwritten return. This one is built around the pattern that actually survives real documents: OCR before LLM, per-field confidence scoring, a human review queue for anything below threshold, and PII redaction before any prompt touches Claude.
+### Clients, studies, and R&D projects
 
-## Why this exists
+- **Clients** sit under an organization; **R&D studies** are tied to a client and tax year.
+- **R&D projects** and related expense inputs feed **QRE** logic; the API exposes a cross-study **projects** list for the dashboard UI.
+- A **seed script** can create demo org, user, client, study, projects, and expenses for local evaluation.
 
-- **OCR before LLM** - pre-parse document structure rather than dumping pixels into an LLM
-- **Confidence scoring per field** - every extracted value carries a score; nothing auto-exports below threshold
-- **Human review queue** - low-confidence fields route to a CPA before anything reaches ProConnect
-- **PII redaction before prompts** - SSNs and ITINs tokenised before hitting the LLM
-- **Append-only audit trail** - every mutation logged immutably for compliance
+### Documents and extraction pipeline
 
-## Documentation
+- **PDF upload** with SHA-256 checksum, storage under a configurable uploads path, and **audit** events for uploads and status changes.
+- **Document lifecycle**: uploaded → extracting → review / approved / sent back, with guarded status transitions.
+- Each upload can enqueue an **extraction run** record (provider, model, chain name) so a future worker can populate **extracted fields**; the review API is structured to attach fields per document once available.
 
-**[Design Doc (PDF)](DESIGN_DOC.pdf)** — Branded system design with diagrams, tool choices, phases, and risks.
+### QRE calculation and study summaries
 
-**[Architecture](docs/architecture.md)** — Layered view with component responsibilities and design decisions.
+- **Per-study QRE calculation** aggregates project-level expenses, applies study assumptions, persists totals and **estimated credit**, and stores structured **calculation details** (JSON) on the study.
+- **Study list** and **summary** endpoints return tax year, status, totals, method used, and calculation metadata for reporting and UI.
 
-**[Flow Diagram](docs/flow.svg)** — Sequence diagram of the happy path.
+### PDF reports and downloads
 
-## Stack
+- **Report generation** creates a **PdfReport** row, renders a study PDF with **ReportLab**, stores the file on disk, and records checksum and paths.
+- **Signed download URLs** (time-limited tokens) allow safe sharing of **GET /reports/{id}/download** without exposing long-lived secrets in links.
+- **Report listing** includes status, checksum, and a ready-to-use download path when generation succeeds.
 
-| Layer | Technology |
-|-------|-----------|
-| Web UI | Next.js 15 (App Router) |
-| API Gateway | FastAPI + Pydantic |
-| Workers | Celery + Redis |
-| Database | Postgres |
-| Object Storage | AWS S3 (encrypted, KMS) |
-| OCR | AWS Textract |
-| LLM | Anthropic Claude 3.5 Sonnet (zero-retention) |
-| Target Systems | Intuit ProConnect / DrakeTax |
+### Web application
 
-## Quick Start
+- **Vite + React + TypeScript** SPA with **Tailwind CSS**, **React Router**, and **TanStack Query**.
+- **JWT in memory** (auth context) with login flow and protected layout.
+- **Pages**: dashboard, document upload, projects overview, reviewer queue, reports (list and generate flow).
+- Shared UI patterns: navigation bar, status badges, confidence-style indicators where applicable.
 
-```bash
-make dev
+### API surface (authenticated unless noted)
+
+| Area | Endpoints |
+|------|-----------|
+| Core | `GET /`, `GET /health` |
+| Auth | `POST /auth/register`, `POST /auth/login` |
+| Documents | `POST /documents/upload`, `GET /documents`, `GET /documents/{id}`, `PATCH /documents/{id}/status` |
+| Studies | `GET /studies`, `GET /studies/{id}/calculate`, `GET /studies/{id}/summary` |
+| Reports | `GET /reports`, `POST /reports/generate/{study_id}`, `GET /reports/{id}/download?token=…` |
+| Projects | `GET /projects` |
+| Review | `GET /review/queue` (REVIEWER role) |
+
+Responses follow a consistent **`{ data, error, meta }`** shape with centralized exception handling.
+
+### Infrastructure
+
+- **Docker Compose** brings up **PostgreSQL** and the **FastAPI** API service with mounted storage for uploads and generated PDFs.
+- **Alembic** migrations for the relational schema; **async SQLAlchemy** with **asyncpg**.
+
+---
+
+## Tech stack
+
+| Layer | Choices |
+|-------|---------|
+| Backend | FastAPI, Pydantic settings, async SQLAlchemy, Alembic |
+| Database | PostgreSQL |
+| Auth | JWT (python-jose), bcrypt |
+| PDF | ReportLab; signed links via itsdangerous |
+| Frontend | React 18, Vite, TypeScript, Tailwind CSS, React Query, React Router |
+| Ops | Docker, docker-compose |
+
+---
+
+## Quick start (Docker)
+
+1. Copy environment template and adjust secrets:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Start services:
+
+   ```bash
+   docker-compose up -d
+   ```
+
+3. Seed demo data (idempotent):
+
+   ```bash
+   docker-compose run --rm api poetry run python -m scripts.seed
+   ```
+
+4. Run the web app locally:
+
+   ```bash
+   cd apps/web
+   npm install
+   npm run dev
+   ```
+
+### Demo login (after seed)
+
+- **Org slug**: `demo`
+- **Email**: `admin@demo.com`
+- **Password**: `demo1234`
+
+---
+
+## Repository layout
+
+```
+rd-tax-credit-platform/
+  apps/
+    api/                 # FastAPI service (routes, models, QRE, PDF, auth)
+    web/                 # React SPA
+  scripts/               # e.g. scripts.seed
+  docker-compose.yml
+  storage/               # uploads & reports (local / mounted volume)
 ```
 
-Runs install + docker + migrations + dev server in one command. See `make help` for the full list.
+---
 
-> [!TIP]
-> Prefer not to run this yourself? [Book a 30-minute scoping call](https://cal.com/vitalijus-alsauskas/project-request?overlayCalendar=true) and I'll map this to your firm's stack and workflow.
+## Screenshots
 
-## Who this is for
+Place captures under `docs/screenshots/` when available, for example:
 
-**CPA firm owners** evaluating AI tax workflow vendors - use this to understand what a production-ready pipeline looks like before committing.
-
-**Developers hired to build one** - fork this repo as a starting point. Everything a production tax workflow needs is here in skeleton form.
-
-**Technical reviewers** - skim the architecture and flow diagrams to understand the pattern in 5 minutes.
+- `docs/screenshots/dashboard.png`
+- `docs/screenshots/upload.png`
+- `docs/screenshots/reports.png`
 
 ---
 
-<table>
-<tr>
-<td width="240" valign="top">
-<img src="https://hyperionai.dev/founder.png" width="220" alt="Vitalijus Alsauskas" />
-</td>
-<td valign="top">
+## License and contact
 
-### Vitalijus Alsauskas
-
-Software and AI Engineer
-
-Software dev from Lithuania, worked at IBM, living in Vietnam. Building enterprise-level tools for startups and companies.
-
-[LinkedIn](https://www.linkedin.com/in/vitalijus-hyperion/) · [GitHub](https://github.com/Vitals9367) · [hyperionai.dev](https://hyperionai.dev)
-
-</td>
-</tr>
-</table>
-
----
-
-### Request a project
-
-Send me your project brief. I reply within 24 hours.
-
-**[cal.com/vitalijus-alsauskas/project-request →](https://cal.com/vitalijus-alsauskas/project-request?overlayCalendar=true)**
-
-Or reach out via [LinkedIn](https://www.linkedin.com/in/vitalijus-hyperion/).
-
----
-
-## License
-
-MIT. Fork, adapt, ship.
+For licensing, collaborations, or support regarding this platform, contact **Muhammad Muazzain** at **muhammadmuazzain07@gmail.com**.
