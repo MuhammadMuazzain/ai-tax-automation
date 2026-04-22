@@ -48,7 +48,7 @@
     "semantic-release": "^25.0.2",
     "turbo": "^2.6.1",
     "typescript": "catalog:",
-    "ultracite": "^6.3.4"
+    "ultracite": "^7.6.1"
   },
   "engines": {
     "node": ">=20.0.0"
